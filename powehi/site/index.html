@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Powehi 链上信号</title>
+<meta name="description" content="Powehi：在黑暗中看见信号。每 15 分钟扫描 Solana、Base、BSC、Ethereum，自动打分、追踪战绩的链上情报站。">
+<meta property="og:title" content="Powehi · 在黑暗中看见信号">
+<meta property="og:description" content="自动采集、打分、追踪战绩的链上情报站">
+<meta name="theme-color" content="#050409">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700&family=Noto+Sans+SC:wght@400;500;700;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE  occasion-grade product site, hushed and deep, like an observatory at night
+   IDEA   the Event Horizon Telescope image of M87*: a black disc ringed by orange light; signals are what escapes the dark
+   PICTURE a live accretion disk with lensed halo filling the first screen; the feed below is the "event horizon"
+   COLOUR void #050409, ember #ff8a2a, corona #ffd08a, ash #9a92a6, a cold starlight #cfe0ff for falling numbers
+   TYPE   Unbounded for the brand and figures, Noto Sans SC for Chinese text
+   LAYOUT hole sits right of centre with title in the lower-left corner on laptop; on phone hole on top, title under it */
+:root{color-scheme:dark;--bg:#050409;--bg2:#0b0912;--panel:#100d18;--line:rgba(255,220,180,.1);--ink:#f3ede4;--dim:#a39bb0;--ember:#ff8a2a;--gold:#ffd08a;--cold:#b9cdf5;--red:#ff6a55}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{scroll-behavior:smooth;scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans SC",system-ui,sans-serif;overflow-x:clip}
+a{color:inherit}
+.wrap{max-width:1240px;margin:0 auto}
+.band{padding-block:clamp(40px,6vw,88px);padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.disp{font-family:Unbounded,"Noto Sans SC",sans-serif;letter-spacing:-.02em}
+h2{font:700 clamp(28px,3.6vw,44px)/1.08 Unbounded,"Noto Sans SC",sans-serif;letter-spacing:-.02em;margin:0 0 10px;text-wrap:balance}
+.lede{color:var(--dim);max-width:62ch;margin:0}
+nav{position:fixed;inset:0 0 auto 0;z-index:10;display:flex;align-items:center;gap:18px;padding:12px max(5vw,16px);background:linear-gradient(#050409e6,#05040900);backdrop-filter:blur(6px)}
+.logo{display:flex;align-items:center;gap:10px;text-decoration:none;font:700 18px Unbounded,sans-serif}
+.links{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+.links a{text-decoration:none;color:var(--dim);padding:8px 10px;border-radius:8px;font-size:15px}
+.links a:hover,.links a:focus-visible{color:var(--ink);background:#ffffff10}
+.hero{position:relative;min-height:min(100svh,880px);display:grid;align-items:end;overflow:hidden;background:radial-gradient(120% 90% at 64% 42%,#1a0c06 0,#050409 55%)}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%}
+.hero .copy{position:relative;z-index:2;padding:0 max(5vw,16px) clamp(36px,6vw,72px);max-width:1240px;width:100%;margin:0 auto}
+.hero h1{font:900 clamp(44px,7.4vw,104px)/1.02 Unbounded,"Noto Sans SC",sans-serif;letter-spacing:-.03em;margin:0 0 18px;max-width:9em;text-shadow:0 2px 30px #000}
+.hero p{max-width:34em;color:#d8d0c6;margin:0 0 24px;font-size:17px;text-shadow:0 1px 12px #000}
+.stats{display:flex;flex-wrap:wrap;gap:12px 32px;margin:0 0 26px}
+.stat b{display:block;font:700 clamp(22px,2.6vw,32px)/1.1 Unbounded,sans-serif;color:var(--gold);font-variant-numeric:tabular-nums}
+.stat span{font-size:14px;color:var(--dim)}
+.btns{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-flex;align-items:center;gap:8px;min-height:46px;padding:0 20px;border-radius:999px;text-decoration:none;font-weight:700;border:1px solid var(--line);background:#ffffff0a}
+.btn.hot{background:var(--ember);color:#1a0800;border-color:var(--ember)}
+.btn:hover{filter:brightness(1.12)}.btn:focus-visible,button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.sample{font-size:14px;color:var(--gold);margin:0 0 14px}
+.head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end;margin-bottom:24px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;color:var(--dim)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:0}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:18px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:40px;padding:0 14px;border-radius:999px;border:1px solid var(--line);background:transparent;color:var(--dim);font:500 15px "Noto Sans SC",sans-serif;cursor:pointer}
+.chip[aria-pressed=true]{background:#ff8a2a22;color:var(--gold);border-color:#ff8a2a66}
+.ctrl select,.ctrl input{min-height:42px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:16px "Noto Sans SC",sans-serif;padding:0 12px}
+.ctrl input{flex:1 1 180px;max-width:280px}
+.feed{display:grid;gap:10px}
+.row{display:grid;grid-template-columns:64px minmax(150px,1.1fr) minmax(0,2fr) minmax(0,1.5fr) 44px;gap:18px;align-items:center;padding:16px 18px;border:1px solid var(--line);border-radius:16px;background:linear-gradient(100deg,var(--panel),var(--bg2))}
+.row.t1{border-color:#ff8a2a55;box-shadow:inset 3px 0 0 var(--ember)}
+.ring{position:relative;width:60px;height:60px}
+.ring svg{width:60px;height:60px;transform:rotate(-90deg)}
+.ring b{position:absolute;inset:0;display:grid;place-items:center;font:700 17px Unbounded,sans-serif}
+.sym{font:700 19px/1.2 Unbounded,"Noto Sans SC",sans-serif;word-break:break-all}
+.nm{color:var(--dim);font-size:14px;margin:2px 0 6px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:13px;padding:2px 8px;border-radius:6px;background:#ffffff0d;color:var(--dim);white-space:nowrap}
+.tag.c::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:var(--cc)}
+.met{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.met div{font-size:13px;color:var(--dim)}
+.met b{display:block;font:600 15px/1.3 Unbounded,sans-serif;color:var(--ink);white-space:nowrap;font-variant-numeric:tabular-nums}
+.up{color:var(--gold)!important}.dn{color:var(--cold)!important}
+.bar{height:6px;border-radius:3px;background:#b9cdf533;margin-top:7px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--ember)}
+.why{margin:0;padding:0;list-style:none;font-size:14px;color:#ddd5cb}
+.why li{padding-left:14px;position:relative}.why li::before{content:"";position:absolute;left:0;top:.62em;width:6px;height:6px;border-radius:50%;background:var(--ember)}
+.flag{color:var(--red);font-size:13px;margin-top:4px}
+.go{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;border:1px solid var(--line);text-decoration:none;color:var(--gold)}
+.go:hover{background:#ff8a2a1a}
+.empty{padding:36px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:16px}
+.two{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.2fr);gap:clamp(24px,5vw,72px);align-items:start}
+@media(min-width:721px){.two>div:first-child{position:sticky;top:88px}}
+.nar{display:grid;gap:12px}
+.nrow{display:grid;grid-template-columns:8.5em minmax(0,1fr) 5.5em;gap:14px;align-items:center}
+.nrow .lbl{font-weight:700}.nrow .lbl small{display:block;font-weight:400;color:var(--dim);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nbar{height:30px;border-radius:8px;background:#ffffff08;overflow:hidden}
+.nbar i{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#7a2a0e,var(--ember),var(--gold))}
+.nrow .d{text-align:right;font:600 14px Unbounded,sans-serif;white-space:nowrap}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:12px;margin-bottom:22px}
+.fig{padding:18px;border-radius:16px;background:var(--panel);border:1px solid var(--line)}
+.fig b{display:block;font:700 clamp(26px,3vw,38px)/1.1 Unbounded,sans-serif;color:var(--gold)}
+.fig span{color:var(--dim);font-size:14px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th{white-space:nowrap;text-align:left;font-weight:500;color:var(--dim);font-size:13px;padding:10px 12px;border-bottom:1px solid var(--line)}
+td{padding:11px 12px;border-bottom:1px solid #ffffff0a;white-space:nowrap}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+td a{text-decoration:none;font-weight:700}td a:hover{color:var(--gold)}
+.px{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.px i{display:block;height:8px;border-radius:4px;background:var(--ember);min-width:2px}
+.note{font-size:13px;color:var(--dim);margin-top:12px}
+.verdict{font:700 clamp(20px,2.4vw,28px)/1.35 "Noto Sans SC",sans-serif;margin:0 0 22px;padding:20px 22px;border-radius:16px;background:var(--panel);border:1px solid var(--line);max-width:46em;text-wrap:balance}
+.verdict.good{border-color:#ff8a2a77;color:var(--gold)}.verdict.bad{border-color:#b9cdf555;color:var(--cold)}
+.sub{font:700 20px "Noto Sans SC",sans-serif;margin:36px 0 8px}
+.muted{color:var(--dim);font-style:normal}
+.brief{font-size:clamp(17px,1.6vw,20px);line-height:1.8;max-width:46em;color:#ece5db}
+.brief p{margin:0 0 1em}
+.meta{color:var(--dim);font-size:14px;margin-top:8px}
+.flow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin:28px 0 40px}
+.flow div{padding:14px;border-radius:12px;background:#ffffff07;border:1px solid var(--line);font-size:14px;color:var(--dim)}
+.flow b{display:block;color:var(--ink);font-size:16px;margin-bottom:2px}
+.phases{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.ph{padding:22px;border-radius:18px;background:var(--panel);border:1px solid var(--line);position:relative}
+.ph.now{border-color:#ff8a2a77;background:linear-gradient(160deg,#2a1206,var(--panel) 60%)}
+.ph .orb{width:44px;height:44px;margin-bottom:14px}
+.ph h3{font:700 20px Unbounded,"Noto Sans SC",sans-serif;margin:0 0 2px}
+.ph .when{font-size:13px;color:var(--gold);margin-bottom:10px}
+.ph ul{margin:0;padding-left:1.1em;color:#d8d0c6;font-size:15px}
+footer{border-top:1px solid var(--line);color:var(--dim);font-size:14px}
+footer .wrap{display:flex;flex-wrap:wrap;gap:10px 28px;justify-content:space-between}
+@media(max-width:1000px){.row{grid-template-columns:60px minmax(0,1fr) 44px}.row .met,.row .wh{grid-column:1/-1}.row .go{grid-row:1;grid-column:3}.met{grid-template-columns:repeat(5,minmax(0,1fr))}.phases{grid-template-columns:repeat(2,minmax(0,1fr))}.flow{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:720px){.links a:not(.keep){display:none}.two{grid-template-columns:minmax(0,1fr)}.head{grid-template-columns:minmax(0,1fr)}.hero{align-items:end;min-height:max(720px,100svh)}.met{grid-template-columns:repeat(3,minmax(0,1fr))}.flow{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.phases{grid-template-columns:minmax(0,1fr)}.nrow{grid-template-columns:6.5em minmax(0,1fr) 4.5em;gap:10px}table{font-size:13px}th,td{padding:8px 6px}.hide-s{display:none}.ctrl input{max-width:none}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding:12px 0;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 2px;text-align:right}.stack td::before{content:attr(data-l);color:var(--dim);text-align:left}.stack td.hz{font-weight:700;font-size:16px;justify-content:flex-start}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<nav aria-label="主导航">
+  <a class="logo" href="#top" aria-label="Powehi 首页"><svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true"><ellipse cx="14" cy="14" rx="13" ry="5" fill="none" stroke="#ff8a2a" stroke-width="2"/><circle cx="14" cy="14" r="7.5" fill="#050409" stroke="#ffd08a" stroke-width="1.4"/></svg>Powehi</a>
+  <div class="links">
+    <a href="#signals" class="keep">信号</a><a href="#narratives">叙事</a><a href="#record" class="keep">检验</a><a href="#brief">简报</a><a href="#roadmap">路线</a>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <canvas id="bh" aria-hidden="true"></canvas>
+  <div class="copy">
+    <h1>在黑暗中<br>看见信号</h1>
+    <p>Pōwehi，夏威夷语里“无尽创造的黑暗源头”，也是人类拍到的第一个黑洞的名字。Powehi 每 15 分钟扫描四条链的新兴代币，只标出资金正在涌入、交易质量可信的少数几个，并用对照组公开检验：被选中的币，后来到底有没有跑赢没被选中的。</p>
+    <div class="stats" id="stats">
+      <div class="stat"><b>—</b><span>本轮扫描代币</span></div>
+      <div class="stat"><b>—</b><span>进入候选池</span></div>
+      <div class="stat"><b>—</b><span>视界以上</span></div>
+      <div class="stat"><b>—</b><span>最近更新</span></div>
+    </div>
+    <div class="btns"><a class="btn hot" href="#signals">查看实时异动</a><a class="btn" href="#record">信号有效吗？</a><a class="btn" id="tgBtn" href="#" hidden>Telegram 推送</a></div>
+  </div>
+</header>
+
+<main>
+<section class="band" id="signals">
+  <div class="wrap">
+    <p class="sample" id="sampleNote" hidden>当前为模拟示例数据，仅用于展示页面；部署后自动替换为真实链上数据。</p>
+    <div class="head">
+      <div><h2>事件视界</h2><p class="lede">异动分衡量资金涌入的强度和交易质量：成交规模、加速、参与广度、价格配合的买压、换手和流动性。成交冷清、价格下跌或疑似刷单的代币会被封顶。分数不是买入建议。</p><p class="meta" id="exMeta"></p></div>
+      <div class="legend"><span><i style="background:#ff8a2a"></i>奇点 ≥75</span><span><i style="background:#ffd08a"></i>视界 ≥55</span><span><i style="background:#8f7f9e"></i>吸积 ≥35</span></div>
+    </div>
+    <div class="ctrl">
+      <div class="chips" id="chainChips" role="group" aria-label="按链筛选"></div>
+      <select id="minSel" aria-label="最低等级"><option value="35">35 分以上</option><option value="55">视界及以上</option><option value="75">只看奇点</option></select>
+      <select id="sortSel" aria-label="排序"><option value="score">按分数</option><option value="vol_h1">按 1h 成交量</option><option value="chg_h1">按 1h 涨幅</option><option value="age">按最新上线</option></select>
+      <input id="q" type="search" placeholder="搜索代币或叙事" aria-label="搜索代币或叙事">
+    </div>
+    <div class="feed" id="feed"><div class="empty">正在接收来自视界的信号…</div></div>
+  </div>
+</section>
+
+<section class="band" id="narratives" style="background:var(--bg2)">
+  <div class="wrap two">
+    <div>
+      <h2>叙事引力</h2>
+      <p class="lede">把本轮所有信号按主题归类，按分数加权得到热度，并与上一轮相比。热度上升说明资金和注意力正在被这个叙事吸过去。</p>
+      <p class="meta" id="narMeta"></p>
+    </div>
+    <div class="nar" id="nar"></div>
+  </div>
+</section>
+
+<section class="band" id="record">
+  <div class="wrap">
+    <div class="head"><div><h2>信号有效吗？</h2><p class="lede">候选池里的每个代币，每 6 小时登记一次价格。异动分 55 分及以上的是入选组，其余是对照组。1、6、24 小时后比较两组收益。只有入选组持续跑赢对照组，信号才有价值；跑输也照样公布。</p></div></div>
+    <p class="verdict" id="verdict">正在读取检验结果…</p>
+    <div class="scroll"><table class="stack" id="evTbl"><thead><tr><th>持有时长</th><th class="n">入选组中位收益</th><th class="n">入选组胜率</th><th class="n">对照组中位收益</th><th class="n">对照组胜率</th><th class="n">差值</th><th>结论</th></tr></thead><tbody></tbody></table></div>
+    <p class="note" id="evNote"></p>
+    <h3 class="sub">入选记录</h3>
+    <div class="scroll"><table id="logTbl"><thead><tr><th>代币</th><th>登记时</th><th class="n">异动分</th><th class="n">1h</th><th class="n">6h</th><th class="n">24h</th></tr></thead><tbody></tbody></table></div>
+    <p class="note">收益按 DexScreener 价格计算，未扣除滑点、手续费和税；新币风险极高，实际很难按这个价格成交。同一代币可能在多个窗口重复登记，样本并不完全独立。“无价格”多为池子被撤或下架，单独计数，不计入收益。</p>
+  </div>
+</section>
+
+<section class="band" id="brief" style="background:var(--bg2)">
+  <div class="wrap two">
+    <div><h2>观测简报</h2><p class="lede">每 3 小时由 AI 读取全部信号、叙事和战绩，写一段中文简报，同步推送到 Telegram。</p><p class="meta" id="briefMeta"></p></div>
+    <div class="brief" id="briefTxt"></div>
+  </div>
+</section>
+
+<section class="band" id="roadmap">
+  <div class="wrap">
+    <h2>从观测到创造</h2>
+    <p class="lede">Powehi 先把观测做到可靠、可验证，再一步步把观测者变成创造者。</p>
+    <div class="flow">
+      <div><b>采集</b>DexScreener 与 GeckoTerminal，每 15 分钟</div>
+      <div><b>打分</b>九项指标、硬门槛与风险标记</div>
+      <div><b>归档</b>每天一份数据集，持续累积</div>
+      <div><b>检验</b>入选组与对照组公开对比</div>
+      <div><b>推送</b>高分信号与简报推到 Telegram</div>
+    </div>
+    <div class="phases" id="phases"></div>
+  </div>
+</section>
+</main>
+
+<footer class="band"><div class="wrap"><span>© Powehi · powehi.xyz</span><span>数据来源：DexScreener、GeckoTerminal</span><span>异动分不是买入建议</span></div></footer>
+
+<script>
+{
+const CONFIG = { tg: "" }; // 填入 Telegram 频道链接后显示按钮，例如 https://t.me/你的频道
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const CHAIN = {solana:["Solana","#9b7bff"],base:["Base","#4d8dff"],bsc:["BSC","#f0b90b"],ethereum:["Ethereum","#8a93b2"]};
+const TIERC = {"奇点":"#ff8a2a","视界":"#ffd08a","吸积":"#8f7f9e","噪声":"#555"};
+const money = v => !v ? "—" : v>=1e9 ? "$"+(v/1e9).toFixed(2)+"B" : v>=1e6 ? "$"+(v/1e6).toFixed(2)+"M" : v>=1e3 ? "$"+(v/1e3).toFixed(1)+"K" : "$"+v.toFixed(0);
+const pct = v => (v>0?"+":"")+(Math.abs(v)>=100?v.toFixed(0):v.toFixed(1))+"%";
+const ago = s => { const m = Math.max(0,(Date.now()-Date.parse(s))/6e4); return m<1?"刚刚":m<60?Math.round(m)+" 分钟前":m<1440?Math.round(m/60)+" 小时前":Math.round(m/1440)+" 天前"; };
+const age = h => h==null?"":h<1?"刚上线":h<48?Math.round(h)+" 小时":Math.round(h/24)+" 天";
+const store = { get(k,d){try{return JSON.parse(localStorage.getItem("pw_"+k))??d}catch(e){return d}}, set(k,v){try{localStorage.setItem("pw_"+k,JSON.stringify(v))}catch(e){}} };
+const st = Object.assign({chain:"all",min:"35",sort:"score",q:""}, store.get("f",{}));
+let DATA = {signals:[],narratives:[],meta:{}};
+
+if (CONFIG.tg) { const b=$("#tgBtn"); b.href=CONFIG.tg; b.hidden=false; }
+
+const ring = (sc,t) => { const c=2*Math.PI*26, o=c*(1-sc/100); return `<div class="ring"><svg viewBox="0 0 60 60"><circle cx="30" cy="30" r="26" fill="none" stroke="#ffffff12" stroke-width="5"/><circle cx="30" cy="30" r="26" fill="none" stroke="${TIERC[t]||"#888"}" stroke-width="5" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${o.toFixed(1)}"/></svg><b>${sc|0}</b></div>`; };
+
+function rowHTML(t){
+  const ch = CHAIN[t.chain]||[t.chain,"#888"];
+  const br = Math.round((t.buy_ratio||0)*100);
+  const tags = [`<span class="tag c" style="--cc:${ch[1]}">${esc(ch[0])}</span>`, t.age_h!=null?`<span class="tag">${esc(age(t.age_h))}</span>`:"", ...(t.narr||[]).map(n=>`<span class="tag">${esc(n)}</span>`)].join("");
+  const why = (t.why||[]).map(w=>`<li>${esc(w)}</li>`).join("") || `<li>多项指标温和走强</li>`;
+  const flags = (t.flags||[]).length ? `<div class="flag">风险：${esc(t.flags.join("、"))}</div>` : "";
+  return `<article class="row ${t.score>=75?"t1":""}">
+    ${ring(t.score,t.tier)}
+    <div><div class="sym">${esc(t.symbol)}</div><div class="nm">${esc(t.name)} · ${esc(t.tier)}</div><div class="tags">${tags}</div></div>
+    <div class="met">
+      <div>市值<b>${money(t.mcap)}</b></div><div>流动性<b>${money(t.liq)}</b></div><div>1h 成交<b>${money(t.vol_h1)}</b></div>
+      <div>1h 涨跌<b class="${t.chg_h1>=0?"up":"dn"}">${pct(t.chg_h1||0)}</b></div>
+      <div>买单 ${br}%<div class="bar"><i style="width:${br}%"></i></div></div>
+    </div>
+    <div class="wh"><ul class="why">${why}</ul>${flags}</div>
+    <a class="go" href="${esc(t.url)}" target="_blank" rel="noopener" aria-label="在 DexScreener 查看 ${esc(t.symbol)}">↗</a>
+  </article>`;
+}
+
+function renderFeed(){
+  const q = st.q.trim().toLowerCase();
+  let list = DATA.signals.filter(t => t.score>=+st.min && (st.chain==="all"||t.chain===st.chain) &&
+    (!q || (t.symbol+" "+t.name+" "+(t.narr||[]).join(" ")).toLowerCase().includes(q)));
+  const k = st.sort;
+  list.sort((a,b)=> k==="age" ? (a.age_h??1e9)-(b.age_h??1e9) : (b[k]||0)-(a[k]||0));
+  $("#feed").innerHTML = list.length ? list.map(rowHTML).join("") : `<div class="empty">没有符合条件的代币。多数时候市场里真正高质量的异动很少，这是正常的。</div>`;
+}
+
+function renderChips(){
+  const opts = [["all","全部链"], ...Object.entries(CHAIN).map(([k,v])=>[k,v[0]])];
+  $("#chainChips").innerHTML = opts.map(([k,l])=>`<button class="chip" type="button" data-c="${k}" aria-pressed="${st.chain===k}">${l}</button>`).join("");
+}
+
+function renderNar(){
+  const n = DATA.narratives||[];
+  if(!n.length){ $("#nar").innerHTML = `<div class="empty">本轮暂无可归类的叙事</div>`; return; }
+  const mx = Math.max(...n.map(x=>x.heat),1);
+  $("#nar").innerHTML = n.map(x=>{
+    const d = x.delta==null ? `<span class="d" style="color:var(--gold)">新</span>` : `<span class="d ${x.delta>=0?"up":"dn"}">${x.delta>=0?"▲":"▼"} ${Math.abs(x.delta)}%</span>`;
+    return `<div class="nrow"><div class="lbl">${esc(x.name)}<small>${esc(x.count)} 个 · ${esc((x.top||[]).join(" "))}</small></div><div class="nbar"><i style="width:${(x.heat/mx*100).toFixed(1)}%"></i></div>${d}</div>`;
+  }).join("");
+  $("#narMeta").textContent = "最近更新 " + ago(DATA.meta.updated);
+}
+
+const rp = v => { if(v==null) return "—"; const x=(v*100).toFixed(1); return x==="0.0"||x==="-0.0" ? "0.0%" : (v>0?"+":"")+x+"%"; };
+const cell = v => v===null||v===undefined ? `<span class="muted">待结算</span>` : v==="x" ? `<span class="muted">错过</span>` : v==="g" ? `<span class="muted">无价格</span>` : `<span class="${v>=0?"up":"dn"}">${rp(v)}</span>`;
+const HZ = {"1h":"1 小时","6h":"6 小时","24h":"24 小时"};
+function renderEval(e){
+  const H = e.horizons||{};
+  const pick = H["24h"]&&H["24h"].verdict!=="样本不足" ? "24h" : H["6h"]&&H["6h"].verdict!=="样本不足" ? "6h" : H["1h"]&&H["1h"].verdict!=="样本不足" ? "1h" : null;
+  const v = $("#verdict");
+  if(!pick){
+    const r = H["1h"]||{sel:{n:0},ctrl:{n:0}};
+    v.className = "verdict"; v.textContent = `还在积累样本：入选组 ${r.sel.n} 个、对照组 ${r.ctrl.n} 个，每组至少需要 ${e.min_n} 个才下结论。在那之前，请把异动分当作观察线索，而不是有效信号。`;
+  } else {
+    const r = H[pick], good = r.verdict==="入选组跑赢对照组", bad = r.verdict==="入选组跑输对照组";
+    v.className = "verdict" + (good?" good":bad?" bad":"");
+    v.textContent = `过去 ${e.days} 天，入选组持有 ${HZ[pick]}的中位收益 ${rp(r.sel.median)}，对照组 ${rp(r.ctrl.median)}。${good?"信号目前跑赢对照组。":bad?"信号目前跑输对照组，打分规则需要调整。":"两组没有明显差异，信号暂时没有证明价值。"}`;
+  }
+  $("#evTbl tbody").innerHTML = Object.entries(HZ).map(([k,l])=>{ const r = H[k]; if(!r) return "";
+    const f = (g)=>`${rp(r[g].median)}`, w = (g)=> r[g].win==null?"—":(r[g].win*100).toFixed(0)+"%";
+    const c = (lab,html,n=true)=>`<td class="${n?"n":""}" data-l="${lab}"><span>${html}</span></td>`;
+    return `<tr><td class="hz">${l}</td>${c("入选组中位收益",`${f("sel")} <i class="muted">(${r.sel.n})</i>`)}${c("入选组胜率",w("sel"))}${c("对照组中位收益",`${f("ctrl")} <i class="muted">(${r.ctrl.n})</i>`)}${c("对照组胜率",w("ctrl"))}${c("差值",r.edge==null?"—":rp(r.edge))}${c("结论",esc(r.verdict),false)}</tr>`; }).join("");
+  const g = H["24h"]||{sel:{},ctrl:{}};
+  $("#evNote").textContent = `括号内为样本数。窗口 ${e.days} 天，每 ${e.window_h} 小时登记一次。24 小时内取不到价格的：入选组 ${g.sel.gone??0} 个，对照组 ${g.ctrl.gone??0} 个。`;
+  const L = e.log||[];
+  $("#logTbl tbody").innerHTML = L.length ? L.slice(0,40).map(x=>{ const [c,a] = String(x.id).split(":");
+    return `<tr><td><a href="https://dexscreener.com/${esc(c)}/${esc(a)}" target="_blank" rel="noopener">${esc(x.symbol)}</a></td><td>${esc(ago(x.ts))}</td><td class="n">${esc(x.score)}</td><td class="n">${cell(x.r["1h"])}</td><td class="n">${cell(x.r["6h"])}</td><td class="n">${cell(x.r["24h"])}</td></tr>`; }).join("")
+    : `<tr><td colspan="6" class="muted">还没有达到 55 分的入选记录</td></tr>`;
+}
+
+function renderBrief(b){
+  $("#briefTxt").innerHTML = String(b.text||"").split(/\n\s*\n/).map(p=>`<p>${esc(p)}</p>`).join("");
+  $("#briefMeta").textContent = (b.source==="claude"?"由 Claude 生成":"由规则模板生成") + " · " + ago(b.updated);
+}
+
+function renderStats(){
+  const m = DATA.meta, v = [m.scanned??"—", m.eligible??"—", m.selected??"—", m.updated?ago(m.updated):"—"];
+  const ex = Object.entries(m.excluded||{}).map(([k,n])=>`${k} ${n}`).join("，");
+  $("#exMeta").textContent = ex ? "本轮未参与评分：" + ex : "";
+  document.querySelectorAll("#stats b").forEach((b,i)=>b.textContent=v[i]);
+  $("#sampleNote").hidden = !m.sample;
+}
+
+const PH = [
+  ["观测","现在",["每 15 分钟自动采集四条链","九项指标打分与硬门槛","对照组有效性检验","Telegram 推送与 AI 简报"],1],
+  ["引力","第 2 阶段",["钱包登录与自选观察列表","自定义提醒条件","长期筛选的聪明钱名单","付费高级频道与提前推送"],.7],
+  ["创造","第 3 阶段",["观测者发布自己的信号与笔记","每条信号自动登记，同样接受对照组检验","按跑赢对照组的幅度排名","订阅分成，让好观测者获得收入"],.45],
+  ["奇点","第 4 阶段",["开放 API 与 Agent 接口","AI Agent 订阅 Powehi 信号流","链上战绩证明","会员体系与生态激励"],.25]
+];
+$("#phases").innerHTML = PH.map(([n,w,items,a],i)=>`<div class="ph ${i?"":"now"}"><svg class="orb" viewBox="0 0 44 44" aria-hidden="true"><ellipse cx="22" cy="22" rx="20" ry="${6+i*3}" fill="none" stroke="#ff8a2a" stroke-opacity="${a}" stroke-width="2.5"/><circle cx="22" cy="22" r="${9-i}" fill="#050409" stroke="#ffd08a" stroke-opacity="${a}" stroke-width="1.5"/></svg><h3>${n}</h3><div class="when">${w}</div><ul>${items.map(x=>`<li>${x}</li>`).join("")}</ul></div>`).join("");
+
+document.addEventListener("click", e => { const c = e.target.closest(".chip"); if(!c) return; st.chain = c.dataset.c; store.set("f",st); renderChips(); renderFeed(); });
+$("#minSel").value = st.min; $("#sortSel").value = st.sort; $("#q").value = st.q;
+$("#minSel").addEventListener("change", e => { st.min = e.target.value; store.set("f",st); renderFeed(); });
+$("#sortSel").addEventListener("change", e => { st.sort = e.target.value; store.set("f",st); renderFeed(); });
+$("#q").addEventListener("input", e => { st.q = e.target.value; store.set("f",st); renderFeed(); });
+renderChips();
+
+const get = p => fetch(p+"?t="+Math.floor(Date.now()/6e4)).then(r=>r.ok?r.json():null).catch(()=>null);
+async function load(){
+  const [s,e,b] = await Promise.all([get("data/signals.json"),get("data/eval.json"),get("data/brief.json")]);
+  if(!s){ $("#feed").innerHTML = `<div class="empty">暂时接收不到数据，稍后自动重试。</div>`; return; }
+  DATA = s;
+  renderStats(); renderFeed(); renderNar(); renderEval(e||{horizons:{},min_n:30,days:7,window_h:6,log:[]}); if(b) renderBrief(b);
+}
+load(); const refresher = setInterval(load, 5*60*1000);
+
+/* ---------- 黑洞：吸积盘、引力透镜与光子环 ---------- */
+const cv = $("#bh"), ctx = cv.getContext("2d");
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const TAU = Math.PI*2, PI = Math.PI;
+let W=0,H=0,R=0,cx=0,cy=0,tilt=.2,parts=[],backL=null,frontL=null,running=true,last=0;
+let seed = 20190410; const rnd = () => (seed = seed*16807 % 2147483647) / 2147483647;
+function col(u,al){ const g=Math.round(236-u*175), b=Math.max(20,Math.round(205-u*185)); return `rgba(255,${g},${b},${Math.max(0,Math.min(1,al))})`; }
+function layer(dpr){ const c=document.createElement("canvas"); c.width=W*dpr; c.height=H*dpr; const x=c.getContext("2d"); x.scale(dpr,dpr); return [c,x]; }
+function dop(x,r,u,a){ const g=x.createLinearGradient(cx-r,0,cx+r,0); g.addColorStop(0,col(u,a*.35)); g.addColorStop(.5,col(u,a)); g.addColorStop(1,col(u*.6,a*1.8)); return g; }
+function band(x,half,k){
+  for(let i=0;i<22;i++){ const u=i/21, r=R*(1.42+Math.pow(u,1.25)*2.8);
+    x.strokeStyle = dop(x,r,u,((1-u)*.15+.015)*k); x.lineWidth = R*.15*(1-u*.45);
+    x.beginPath(); x.ellipse(cx,cy,r,r*tilt,0,half<0?PI:0,half<0?TAU:PI); x.stroke(); }
+}
+function build(){
+  const dpr = Math.min(devicePixelRatio||1, 2);
+  W = cv.clientWidth; H = cv.clientHeight; cv.width = W*dpr; cv.height = H*dpr; ctx.setTransform(dpr,0,0,dpr,0,0);
+  const wide = W > 820;
+  R = Math.min(W,H) * (wide ? .12 : .13); cx = wide ? W*.66 : W*.5; cy = wide ? H*.4 : H*.27;
+  let x; [backL,x] = layer(dpr); seed = 7;
+  for(let i=0;i<Math.round(W*H/2600);i++){ const a=rnd(); x.fillStyle=`rgba(${a>.9?"255,210,170":"220,225,255"},${.15+rnd()*.6})`; const z=rnd()<.06?1.6:.9; x.fillRect(rnd()*W,rnd()*H,z,z); }
+  const g = x.createRadialGradient(cx,cy,R*.8,cx,cy,R*6); g.addColorStop(0,"rgba(255,120,40,.28)"); g.addColorStop(.4,"rgba(255,90,30,.08)"); g.addColorStop(1,"rgba(255,90,30,0)");
+  x.fillStyle = g; x.fillRect(0,0,W,H);
+  x.globalCompositeOperation = "lighter";
+  band(x,-1,1);
+  for(let i=0;i<10;i++){ const u=i/9, rho=R*(1.08+u*.6), a=(1-u)*.2+.02;
+    x.lineWidth = R*.08; x.strokeStyle = dop(x,rho,u,a); x.beginPath(); x.arc(cx,cy,rho,PI*1.02,TAU*.99); x.stroke();
+    x.strokeStyle = dop(x,rho,u,a*.3); x.beginPath(); x.arc(cx,cy,rho*.97,PI*.06,PI*.94); x.stroke(); }
+  x.globalCompositeOperation = "source-over";
+  x.beginPath(); x.arc(cx,cy,R,0,TAU); x.fillStyle="#000"; x.fill();
+  x.globalCompositeOperation = "lighter";
+  x.lineWidth=1.6; x.strokeStyle="rgba(255,222,175,.9)"; x.beginPath(); x.arc(cx,cy,R*1.035,0,TAU); x.stroke();
+  x.lineWidth=R*.06; x.strokeStyle="rgba(255,150,70,.16)"; x.beginPath(); x.arc(cx,cy,R*1.07,0,TAU); x.stroke();
+  let y; [frontL,y] = layer(dpr); y.globalCompositeOperation = "lighter"; band(y,1,1.25);
+  seed = 20190410; parts = [];
+  const N = W < 600 ? 700 : 1400;
+  for(let i=0;i<N;i++){ const u = Math.pow(rnd(),1.6); const r = R*(1.45 + u*2.7);
+    parts.push({r, a:rnd()*TAU, w:1.1*Math.pow(R*1.45/r,1.5), u, z:.8+rnd()*1.2}); }
+}
+function dot(p){ const c=Math.cos(p.a), s=Math.sin(p.a), d=.4+.6*(1+c)/2*1.7;
+  ctx.fillStyle = col(p.u, .55*d*(1-p.u*.5)); ctx.fillRect(cx+p.r*c, cy+p.r*s*tilt, p.z, p.z); }
+function frame(t){
+  const dt = Math.min(50, t-last||16); last = t;
+  ctx.globalCompositeOperation = "source-over"; ctx.clearRect(0,0,W,H);
+  ctx.drawImage(backL,0,0,W,H);
+  ctx.globalCompositeOperation = "lighter";
+  for(const p of parts){ if(!reduce) p.a += p.w*dt*.00042; if(Math.sin(p.a)<0) dot(p); }
+  ctx.globalCompositeOperation = "source-over";
+  ctx.beginPath(); ctx.arc(cx,cy,R*1.02,0,TAU); ctx.fillStyle="#000"; ctx.fill();
+  ctx.globalCompositeOperation = "lighter";
+  ctx.lineWidth=1.6; ctx.strokeStyle="rgba(255,222,175,.9)"; ctx.beginPath(); ctx.arc(cx,cy,R*1.035,0,TAU); ctx.stroke();
+  ctx.drawImage(frontL,0,0,W,H);
+  for(const p of parts) if(Math.sin(p.a)>=0) dot(p);
+  if(running && !reduce) requestAnimationFrame(frame);
+}
+build(); requestAnimationFrame(frame);
+const ro = new ResizeObserver(() => { build(); if(reduce || !running) requestAnimationFrame(frame); }); ro.observe(cv);
+const io = new IntersectionObserver(es => { const v = es[0].isIntersecting; if(v && !running){ running = true; last = 0; requestAnimationFrame(frame); } running = v; }); io.observe(cv);
+}
+</script>
+</body>
+</html>

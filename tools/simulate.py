@@ -56,9 +56,9 @@ def make_tokens(rng):
     return toks
 
 
-def step(t, rng, rnd):
-    drift = {"moon": 0.2, "pump": 0.06, "flat": 0.0, "fade": -0.09, "rug": -0.5 if rnd > t["born"] + 3 else 0.12}
-    m = drift[t["fate"]] + rng.gauss(0, 0.12)
+def step(t, rng, rnd, k=1.0):
+    drift = {"moon": 0.2, "pump": 0.06, "flat": 0.0, "fade": -0.09, "rug": -0.5 if rnd > t["born"] + RUG_AFTER else 0.12}
+    m = drift[t["fate"]] * k + rng.gauss(0, 0.12) * k ** 0.5
     t["mom"] = m
     t["price"] *= max(0.05, 1 + m)
 
@@ -84,7 +84,12 @@ def pair(t, rng, now):
             "info": {"imageUrl": "", "socials": soc, "websites": []}}
 
 
+RUG_AFTER = 12
+
+
 def run(rounds, step_h, seed):
+    global RUG_AFTER
+    RUG_AFTER = int(9 / step_h)
     rng = random.Random(seed)
     toks = make_tokens(rng)
     end = datetime.now(timezone.utc).replace(second=0, microsecond=0)
@@ -95,9 +100,9 @@ def run(rounds, step_h, seed):
     powehi.reset_sample()  # 每次模拟从干净状态开始
     for rnd in range(rounds):
         now = start + timedelta(hours=step_h * rnd)
-        live = [t for t in toks if t["born"] <= rnd]
+        live = [t for t in toks if t["born"] * (3 / step_h) <= rnd]
         for t in live:
-            step(t, rng, rnd)
+            step(t, rng, rnd, step_h / 3)
         state = {"now": now, "live": live}
 
         def fake(url, headers=None, data=None, timeout=20, st=state):
@@ -119,19 +124,20 @@ def run(rounds, step_h, seed):
                 chain, addrs = url.split("/tokens/v1/")[1].split("/", 1)
                 want = {powehi.norm(chain, a) for a in addrs.split(",")}
                 return [pair(t, rng, st["now"]) for t in toks
-                        if t["chain"] == chain and powehi.norm(chain, t["addr"]) in want and t["born"] <= rnd]
+                        if t["chain"] == chain and powehi.norm(chain, t["addr"]) in want and t["born"] * (3 / step_h) <= rnd]
             return None
 
         powehi.http_json = fake
         args = ["--fixtures", str(fx), "--now", now.strftime("%Y-%m-%dT%H:%M:%SZ"), "--sample"]
         code = powehi.main(args)
-        print(f"round {rnd + 1}/{rounds} {now:%m-%d %H:%M} -> exit {code}")
+        if rnd % 40 == 0 or rnd == rounds - 1:
+            print(f"round {rnd + 1}/{rounds} {now:%m-%d %H:%M} -> exit {code}")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rounds", type=int, default=10)
-    ap.add_argument("--step-h", type=float, default=3)
+    ap.add_argument("--rounds", type=int, default=200)
+    ap.add_argument("--step-h", type=float, default=0.25)
     ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
     run(a.rounds, a.step_h, a.seed)

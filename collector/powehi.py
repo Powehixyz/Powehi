@@ -34,16 +34,14 @@ DATA = ROOT / "site" / "data"
 HIST = DATA / "history"
 STATE = ROOT / "state"
 UA = "Mozilla/5.0 (compatible; PowehiBot/0.1; +https://powehi.xyz)"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 CHAINS = ["solana", "base", "bsc", "ethereum"]
 GT_NET = {"solana": "solana", "base": "base", "bsc": "bsc", "ethereum": "eth"}
 
-TRACK_MIN = int(os.getenv("POWEHI_TRACK_MIN", "55"))   # 达到此分数开始追踪战绩
-PUSH_MIN = int(os.getenv("POWEHI_PUSH_MIN", "75"))     # 达到此分数推送 Telegram
+PUSH_MIN = int(os.getenv("POWEHI_PUSH_MIN") or 75)     # 达到此分数推送 Telegram
 SHOW_MIN = 35                                           # 网页展示门槛
-TRACK_DAYS = 7
-BRIEF_EVERY_H = int(os.getenv("POWEHI_BRIEF_EVERY_H", "3"))
+BRIEF_EVERY_H = int(os.getenv("POWEHI_BRIEF_EVERY_H") or 3)
 
 FIXTURES = None
 NOW = None
@@ -229,62 +227,121 @@ def money(v):
     return f"${v:.0f}"
 
 
-def score(t):
-    s, why, flags = 0.0, [], []
-    base = max(t["vol_h24"] / 24, 1)
-    accel = t["vol_h1"] / base
-    s += clamp(math.log2(max(accel, 0.01)) * 12 + 12, 0, 25)
-    if accel >= 1.8:
-        why.append(f"1h 成交量是日均的 {accel:.1f} 倍")
+STABLES = {"USDC", "USDT", "PYUSD", "DAI", "USDE", "FDUSD", "USD1", "TUSD", "USDS", "USDB", "FRAX", "LUSD",
+           "GHO", "CRVUSD", "RLUSD", "USD0", "USDG", "EURC", "SUSDE", "USDP", "BUSD"}
+MAJORS = {"SOL", "WSOL", "ETH", "WETH", "BTC", "WBTC", "CBBTC", "BNB", "WBNB", "STETH", "WSTETH", "JITOSOL",
+          "MSOL", "CBETH", "TBTC", "BTCB"}
+MAX_MCAP = 100e6       # Powehi 只看新兴资产，超过 1 亿美元市值不进入候选池
+WASH_RATIO = 0.9       # 买单笔数占比高于此值且价格不涨，视为疑似刷单
 
+
+def universe_reason(t):
+    """返回排除原因；返回 None 表示进入候选池。"""
+    sym = t["symbol"].upper()
+    if sym in STABLES or ("USD" in sym and 0.97 <= t["price"] <= 1.03):
+        return "稳定币"
+    if sym in MAJORS:
+        return "主流资产"
+    if t["age_h"] is None:
+        return "缺少上线时间（多为代币化股票或跨链资产）"
+    if t["mcap"] > MAX_MCAP:
+        return "市值超过 1 亿美元"
+    if t["price"] <= 0:
+        return "无价格"
+    return None
+
+
+def score(t):
+    """异动分 0-100：衡量“资金和交易正在异常涌入、且交易质量可信”的程度。不是买入建议。"""
+    s, why, flags = 0.0, [], []
+    v1, v24, liq, mc = t["vol_h1"], t["vol_h24"], t["liq"], t["mcap"]
     tx = t["buys_h1"] + t["sells_h1"]
     br = t["buys_h1"] / tx if tx else 0.5
-    s += clamp((br - 0.45) * 80, 0, 20)
-    if br >= 0.6 and tx >= 30:
-        why.append(f"买单占比 {br:.0%}")
-    s += clamp(math.log10(max(tx, 1)) * 5.5, 0, 15)
-
-    liq, mc = t["liq"], t["mcap"]
-    s += 12 if liq >= 50_000 else 7 if liq >= 20_000 else 3 if liq >= 10_000 else 0
+    chg = t["chg_h1"]
+    accel = v1 / max(v24 / 24, 2_000)          # 日均基数设 2000 美元下限，防止“从零放大”
     lr = liq / mc if mc else 0
-    if 0.05 <= lr <= 0.6:
-        s += 8
+    turn = v24 / mc if mc else 0
+
+    # 1 成交规模 0-20
+    s += clamp((math.log10(max(v1, 1)) - 3.25) * 8, 0, 20)
+    # 2 成交加速 0-20（成交太小不计）
+    if v1 >= 10_000:
+        s += clamp(math.log2(max(accel, 0.01)) * 10 + 8, 0, 20)
+        if accel >= 1.8:
+            why.append(f"1h 成交 {money(v1)}，是日均的 {accel:.1f} 倍")
+    # 3 参与广度 0-10
+    s += clamp((math.log10(max(tx, 1)) - 1.5) * 6, 0, 10)
+    # 4 买压 0-15：必须有价格配合，且排除刷单形态
+    wash = br > WASH_RATIO and tx > 200 and chg <= 0
+    if wash:
+        flags.append("买单笔数异常偏高但价格不涨，疑似刷单")
+    elif chg > -5:
+        s += clamp((br - 0.5) * 50, 0, 15)
+        if br >= 0.6 and tx >= 50:
+            why.append(f"买单占比 {br:.0%}，价格同步走强" if chg > 0 else f"买单占比 {br:.0%}")
+    # 5 价格动量 0-10（温和上涨加分，过热不加）
+    if 0 < chg <= 80:
+        s += clamp(chg / 8, 0, 10)
+    # 6 流动性健康 0-15
+    s += 10 if liq >= 100_000 else 8 if liq >= 30_000 else 4 if liq >= 15_000 else 0
+    if 0.05 <= lr <= 0.5:
+        s += 5
+    # 7 换手 0-10
+    s += 10 if turn >= 0.5 else 6 if turn >= 0.2 else 3 if turn >= 0.05 else 0
+    if turn >= 0.5:
+        why.append(f"24h 换手 {turn:.0%}")
+    # 8 多源共振 0-6
     n = len(t["sources"])
-    s += min(n - 1, 2) * 6
+    s += min(n - 1, 2) * 3
     if n >= 2:
         why.append(f"{n} 个来源同时捕捉")
-    if t["socials"] >= 2:
+    # 9 新鲜度 0-4
+    if t["age_h"] is not None and t["age_h"] <= 72:
         s += 4
-    if 0 < t["chg_h1"] < 150:
-        s += 4
-    if liq >= 50_000:
-        why.append(f"流动性 {money(liq)}")
 
-    if liq < 10_000:
-        flags.append("流动性极低"); s -= 15
+    # 扣分
+    if turn < 0.01:
+        flags.append("换手极低，交易冷清"); s -= 10
     if mc and lr < 0.02:
         flags.append("流动性与市值失衡"); s -= 10
-    if t["chg_h1"] > 300:
-        flags.append("1h 涨幅过热"); s -= 8
-    if t["chg_h1"] < -40:
-        flags.append("1h 急跌"); s -= 10
-    if br < 0.35 and tx > 50:
+    if chg > 150:
+        flags.append("1h 涨幅过热")
+    if -40 <= chg < -20:
+        flags.append("1h 下跌超过 20%"); s -= 12
+    if tx > 100 and t["sells_h1"] > t["buys_h1"] * 1.5:
         flags.append("抛压偏重"); s -= 8
-    if t["age_h"] is not None and t["age_h"] < 1:
-        flags.append("上线不足 1 小时")
+    if br > 0.7 and chg < -5 and tx >= 100:
+        flags.append("买单笔数多但价格下跌，可能有大额卖出")
     if t["socials"] == 0:
         flags.append("无社交链接")
+    if t["age_h"] is not None and t["age_h"] < 1:
+        flags.append("上线不足 1 小时")
 
-    # 硬上限：流动性或成交太薄时，再好的形态也不进入高等级
-    if liq < 2_000 or t["vol_h24"] < 2_000:
-        s = min(s, 20)
-    elif liq < 10_000 or t["vol_h24"] < 10_000:
-        s = min(s, 40)
-    t["score"] = int(clamp(round(s), 0, 100))
+    # 硬上限：任何一项不达标，再好的形态也进不了高等级
+    cap = 100
+    if v1 < 2_000:
+        cap = min(cap, 20); flags.append("1h 成交不足 2 千美元")
+    elif v1 < 10_000:
+        cap = min(cap, 40); flags.append("1h 成交不足 1 万美元")
+    if tx < 50:
+        cap = min(cap, 40); flags.append("1h 交易少于 50 笔")
+    if liq < 10_000:
+        cap = min(cap, 30); flags.append("流动性低于 1 万美元")
+    if chg < -40:
+        cap = min(cap, 25); flags.append("1h 急跌超过 40%")
+    elif chg < -20:
+        cap = min(cap, 45)
+    if wash:
+        cap = min(cap, 30)
+
+    t["score"] = int(clamp(round(min(s, cap)), 0, 100))
     t["buy_ratio"] = round(br, 3)
     t["accel"] = round(accel, 2)
+    t["turnover"] = round(turn, 3)
+    if not why:
+        why.append(f"1h 成交 {money(v1)}，{tx} 笔交易")
     t["why"] = why[:4]
-    t["flags"] = flags
+    t["flags"] = list(dict.fromkeys(flags))
     t["tier"] = tier(t["score"])
     return t
 
@@ -338,106 +395,167 @@ def narrative_heat(tokens, prev):
     return out[:10]
 
 
-# ---------------------------------------------------------------- 战绩追踪
+# ---------------------------------------------------------------- 有效性检验（对照组）
+#
+# 每个进入候选池的代币，每 6 小时窗口登记一次入场价和当时的分数。
+# 分数 ≥55 的是“入选组”，其余是“对照组”。1h / 6h / 24h 后读取价格，计算收益。
+# 只有入选组持续跑赢对照组，信号才算有价值。结果全部公开在网站上。
 
-def update_tracker(tracker, tokens):
-    now_s = iso(NOW)
-    by_id = {t["id"]: t for t in tokens}
+HORIZONS = (("1h", 1), ("6h", 6), ("24h", 24))
+WINDOW_H = 6
+SEL_MIN = 55
+MIN_N = 30            # 每组样本少于这个数，不下结论
+EVAL_DAYS = 7
+# 条目格式：[id, symbol, ts(epoch 分钟), 入场价, 分数, r1h, r6h, r24h]
+# r 取值：None 待结算；数字 = 收益率；"x" 错过结算时间；"g" 取不到价格
+
+
+def cohort_add(pending, tokens):
+    win = int(NOW.timestamp() // (WINDOW_H * 3600))
+    now_m = int(NOW.timestamp() // 60)
     for t in tokens:
-        if t["score"] >= TRACK_MIN and t["id"] not in tracker and t["price"] > 0:
-            tracker[t["id"]] = {"id": t["id"], "chain": t["chain"], "addr": t["addr"], "symbol": t["symbol"],
-                                "url": t["url"], "first_ts": now_s, "first_price": t["price"],
-                                "first_score": t["score"], "tier": t["tier"], "peak_price": t["price"],
-                                "last_price": t["price"], "last_ts": now_s, "mcap0": t["mcap"]}
-    cutoff = NOW - timedelta(days=TRACK_DAYS)
-    stale = {}
-    for k, r in tracker.items():
-        if k in by_id:
-            _bump(r, by_id[k]["price"], now_s)
-        elif datetime.fromisoformat(r["first_ts"].replace("Z", "+00:00")) >= cutoff:
-            stale.setdefault(r["chain"], []).append(r["addr"])
-    for chain, addrs in stale.items():
-        pairs = fetch_pairs(chain, addrs[:150])
-        for a, p in pairs.items():
-            r = tracker.get(f"{chain}:{a}")
-            if r:
-                _bump(r, num(p.get("priceUsd")), now_s)
-    # 超过 30 天的记录移出活跃追踪（已写入 history 归档）
-    old = NOW - timedelta(days=30)
-    for k in [k for k, r in tracker.items() if datetime.fromisoformat(r["first_ts"].replace("Z", "+00:00")) < old]:
-        tracker.pop(k)
-    return tracker
+        sel = t["score"] >= SEL_MIN
+        key = f"{t['id']}|{win}|{int(sel)}"
+        if key not in pending and t["price"] > 0:
+            pending[key] = [t["id"], t["symbol"], now_m, t["price"], t["score"], None, None, None]
 
 
-def _bump(r, price, ts):
-    if price > 0:
-        r["last_price"] = price
-        r["last_ts"] = ts
-        r["peak_price"] = max(r["peak_price"], price)
+def cohort_resolve(pending, prices):
+    """prices: 本轮已知价格 {id: price}。返回结算完成、可归档的条目。"""
+    now_m = NOW.timestamp() / 60
+    due = []
+    for key, e in pending.items():
+        el_h = (now_m - e[2]) / 60
+        for i, (_, h) in enumerate(HORIZONS):
+            if e[5 + i] is None and el_h >= h:
+                if el_h > h + max(0.75, h * 0.25):
+                    e[5 + i] = "x"
+                else:
+                    due.append((key, i))
+    need = {}
+    for key, _ in due:
+        cid = pending[key][0]
+        if cid not in prices:
+            chain, addr = cid.split(":", 1)
+            need.setdefault(chain, set()).add(addr)
+    for chain, addrs in need.items():
+        for a, p in fetch_pairs(chain, sorted(addrs)[:900]).items():
+            prices[f"{chain}:{a}"] = num(p.get("priceUsd"))
+    for key, i in due:
+        e = pending[key]
+        p = prices.get(e[0], 0)
+        e[5 + i] = round(p / e[3] - 1, 4) if p > 0 and e[3] > 0 else "g"
+    done = [k for k, e in pending.items() if all(r is not None for r in e[5:8])]
+    return [pending.pop(k) for k in done]
 
 
-def record_view(tracker):
-    cutoff = NOW - timedelta(days=TRACK_DAYS)
-    rows = []
-    for r in tracker.values():
-        if datetime.fromisoformat(r["first_ts"].replace("Z", "+00:00")) < cutoff:
-            continue
-        fp = r["first_price"] or 1e-18
-        rows.append({"symbol": r["symbol"], "chain": r["chain"], "url": r["url"], "tier": r["tier"],
-                     "score": r["first_score"], "ts": r["first_ts"],
-                     "peak_x": round(r["peak_price"] / fp, 2), "now_x": round(r["last_price"] / fp, 2)})
-    rows.sort(key=lambda x: x["ts"], reverse=True)
-    peaks = [x["peak_x"] for x in rows]
-    stats = {
-        "n": len(rows),
-        "hit_2x": round(sum(p >= 2 for p in peaks) / len(peaks), 3) if peaks else None,
-        "hit_1_5x": round(sum(p >= 1.5 for p in peaks) / len(peaks), 3) if peaks else None,
-        "median_peak": round(statistics.median(peaks), 2) if peaks else None,
-        "best": max(rows, key=lambda x: x["peak_x"]) if rows else None,
-        "window_days": TRACK_DAYS,
+def _stats(vals, gone):
+    if not vals:
+        return {"n": 0, "gone": gone, "median": None, "win": None, "mean": None}
+    w = [clamp(v, -1, 3) for v in vals]  # 单个暴涨最多按 +300% 计入均值，避免被极端值带偏
+    return {"n": len(vals), "gone": gone, "median": round(statistics.median(vals), 4),
+            "win": round(sum(v > 0 for v in vals) / len(vals), 3), "mean": round(sum(w) / len(w), 4)}
+
+
+def eval_view(entries):
+    cutoff = (NOW - timedelta(days=EVAL_DAYS)).timestamp() / 60
+    entries = [e for e in entries if e[2] >= cutoff]
+    groups = {"top": lambda s: s >= 75, "sel": lambda s: s >= SEL_MIN, "ctrl": lambda s: s < SEL_MIN}
+    out = {}
+    for i, (name, _) in enumerate(HORIZONS):
+        row = {}
+        for g, f in groups.items():
+            rs = [e[5 + i] for e in entries if f(e[4])]
+            row[g] = _stats([r for r in rs if isinstance(r, (int, float))], sum(r == "g" for r in rs))
+        s, c = row["sel"], row["ctrl"]
+        if s["n"] < MIN_N or c["n"] < MIN_N:
+            row["verdict"], row["edge"] = "样本不足", None
+        else:
+            edge = round(s["median"] - c["median"], 4)
+            row["edge"] = edge
+            row["verdict"] = ("入选组跑赢对照组" if edge > 0.005 and s["win"] >= c["win"]
+                              else "入选组跑输对照组" if edge < -0.005 else "两组没有明显差异")
+        out[name] = row
+    log_rows = sorted((e for e in entries if e[4] >= SEL_MIN), key=lambda e: -e[2])[:80]
+    return {
+        "updated": iso(NOW), "days": EVAL_DAYS, "sel_min": SEL_MIN, "min_n": MIN_N, "window_h": WINDOW_H,
+        "horizons": out,
+        "log": [{"id": e[0], "symbol": e[1], "ts": iso(datetime.fromtimestamp(e[2] * 60, timezone.utc)),
+                 "score": e[4], "r": {h: e[5 + i] for i, (h, _) in enumerate(HORIZONS)}} for e in log_rows],
     }
-    return {"updated": iso(NOW), "stats": stats, "rows": rows[:120]}
+
+
+def load_outcomes():
+    rows = []
+    for d in range(EVAL_DAYS + 1):
+        p = STATE / "outcomes" / f"{(NOW - timedelta(days=d)):%Y-%m-%d}.jsonl"
+        if p.exists():
+            rows += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    return rows
+
+
+def append_outcomes(done):
+    if not done:
+        return
+    p = STATE / "outcomes" / f"{NOW:%Y-%m-%d}.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a", encoding="utf-8") as f:
+        for e in done:
+            f.write(json.dumps(e, ensure_ascii=False, separators=(",", ":")) + "\n")
+
+
+def pct(v):
+    return "—" if v is None else f"{v * 100:+.1f}%"
 
 
 # ---------------------------------------------------------------- 简报
 
-def template_brief(sig, narr, rec):
-    top = [t for t in sig if t["score"] >= 55][:3]
+def eval_sentence(ev):
+    r = ev["horizons"]["24h"]
+    if r["verdict"] == "样本不足":
+        r = ev["horizons"]["6h"]
+        hz = "6 小时"
+    else:
+        hz = "24 小时"
+    s, c = r["sel"], r["ctrl"]
+    if r["verdict"] == "样本不足":
+        return (f"有效性检验仍在积累样本（入选组 {s['n']} 个，对照组 {c['n']} 个，每组至少需要 {MIN_N} 个），"
+                "暂不下结论。")
+    return (f"过去 {ev['days']} 天，入选信号 {hz}后的中位收益 {pct(s['median'])}，"
+            f"对照组 {pct(c['median'])}，结论：{r['verdict']}。")
+
+
+def template_brief(sig, narr, ev):
+    top = [t for t in sig if t["score"] >= SEL_MIN][:3]
     parts = []
     if narr:
-        hot = "、".join(n["name"] for n in narr[:3])
-        parts.append(f"当前最热的叙事是 {hot}。")
-        rising = [n for n in narr if (n["delta"] or 0) >= 25]
-        if rising:
-            parts.append("升温最快：" + "、".join(f"{n['name']}（+{n['delta']}%）" for n in rising[:2]) + "。")
+        parts.append(f"本轮候选池里热度最高的叙事是 {'、'.join(n['name'] for n in narr[:3])}。")
     if top:
-        parts.append("值得关注的信号：" + "；".join(
-            f"{t['symbol']}（{t['chain']}，{t['score']} 分，{'，'.join(t['why'][:2]) or '多项指标同时走强'}）" for t in top) + "。")
+        parts.append("达到视界级别的异动：" + "；".join(
+            f"{t['symbol']}（{t['chain']}，{t['score']} 分，{'，'.join(t['why'][:2])}）" for t in top) + "。")
     else:
-        parts.append("本轮没有达到“视界”级别的信号，市场处于观望期。")
-    st = rec["stats"]
-    if st["n"]:
-        parts.append(f"过去 {st['window_days']} 天共追踪 {st['n']} 个信号，"
-                     f"{st['hit_2x']:.0%} 曾在采样中触及 2 倍，峰值中位数 {st['median_peak']} 倍。")
-    parts.append("以上为数据观测，不构成投资建议。")
+        parts.append("本轮没有代币达到视界级别（55 分），大多数异动成交太小或伴随下跌，不值得关注。")
+    parts.append(eval_sentence(ev))
+    parts.append("异动分衡量的是资金涌入和交易质量，不是买入建议。")
     return "\n\n".join(parts)
 
 
-def llm_brief(sig, narr, rec):
+def llm_brief(sig, narr, ev):
     key = os.getenv("ANTHROPIC_API_KEY")
     if not key:
         return None
     compact = [{k: t[k] for k in ("symbol", "chain", "score", "tier", "mcap", "liq", "vol_h1", "chg_h1",
-                                  "buy_ratio", "why", "flags", "narr")} for t in sig[:15]]
+                                  "buy_ratio", "turnover", "why", "flags", "narr")} for t in sig[:15]]
     prompt = (
-        "你是 Powehi 的链上观测员。根据下面的 JSON 数据，用简体中文写一段 150 到 250 字的市场简报，"
-        "分 2 到 3 个短段落：叙事动向、最值得关注的 2 到 3 个信号及原因、风险提醒。"
-        "只依据数据，不编造数字，不给买卖建议，最后一句写“以上为数据观测，不构成投资建议。”\n\n"
-        f"信号：{json.dumps(compact, ensure_ascii=False)}\n叙事：{json.dumps(narr[:6], ensure_ascii=False)}\n"
-        f"战绩：{json.dumps(rec['stats'], ensure_ascii=False)}")
+        "你是 Powehi 的链上观测员。根据下面的 JSON 数据，用简体中文写 150 到 250 字的市场简报，分 2 到 3 个短段落："
+        "叙事动向；最值得关注的 2 到 3 个异动及原因（同时说出它们的风险标记）；信号有效性检验的当前结论。"
+        "严格只用数据里的数字，不要编造，不要给买卖建议，不要夸大。如果没有 55 分以上的代币，就如实说市场缺少高质量异动。"
+        "最后一句写“异动分不是买入建议。”\n\n"
+        f"异动：{json.dumps(compact, ensure_ascii=False)}\n叙事：{json.dumps(narr[:6], ensure_ascii=False)}\n"
+        f"有效性检验：{json.dumps(ev['horizons'], ensure_ascii=False)}")
     res = http_json("https://api.anthropic.com/v1/messages",
                     headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
-                    data={"model": os.getenv("POWEHI_MODEL", "claude-haiku-5-5"), "max_tokens": 800,
+                    data={"model": os.getenv("POWEHI_MODEL") or "claude-haiku-5-5", "max_tokens": 800,
                           "messages": [{"role": "user", "content": prompt}]}, timeout=60)
     try:
         return "".join(b.get("text", "") for b in res["content"]).strip() or None
@@ -447,19 +565,19 @@ def llm_brief(sig, narr, rec):
 
 # ---------------------------------------------------------------- Telegram
 
-def tg_push(tokens, pushed):
+def tg_push(tokens, pushed, ev=None):
     tok, chat = os.getenv("TG_BOT_TOKEN"), os.getenv("TG_CHAT_ID")
     fresh = [t for t in tokens if t["score"] >= PUSH_MIN and t["id"] not in pushed]
     for t in fresh[:5]:
         if tok and chat:
             e = html.escape
-            text = (f"🕳 <b>{e(t['symbol'])}</b> · {e(t['chain'])} · {t['tier']} {t['score']}\n"
+            text = (f"🕳 <b>{e(t['symbol'])}</b> · {e(t['chain'])} · 异动分 {t['score']}（{t['tier']}）\n"
                     f"市值 {money(t['mcap'])} · 流动性 {money(t['liq'])} · 1h 量 {money(t['vol_h1'])}\n"
                     f"1h {t['chg_h1']:+.0f}% · 买单 {t['buy_ratio']:.0%}\n"
                     + "".join(f"· {e(w)}\n" for w in t["why"])
                     + ("⚠ " + e("、".join(t["flags"])) + "\n" if t["flags"] else "")
                     + f"<a href=\"{e(t['url'])}\">图表</a> · <a href=\"https://powehi.xyz\">powehi.xyz</a>\n"
-                    "数据观测，非投资建议")
+                    + ("检验：" + e(eval_sentence(ev)) + "\n" if ev else "") + "异动分不是买入建议")
             http_json(f"https://api.telegram.org/bot{tok}/sendMessage",
                       data={"chat_id": chat, "text": text, "parse_mode": "HTML",
                             "disable_web_page_preview": True})
@@ -471,11 +589,11 @@ def tg_push(tokens, pushed):
 # ---------------------------------------------------------------- 主流程
 
 def reset_sample():
-    """首次真实运行时清掉示例数据，避免污染战绩。"""
+    """首次真实运行时清掉示例数据，避免污染检验结果。"""
     marker = STATE / "SAMPLE"
     if marker.exists():
         log("检测到示例数据，正在清空 state/ 与 history/")
-        for p in list(STATE.glob("*.json")) + list(HIST.glob("*")):
+        for p in list(STATE.glob("*.json")) + list(STATE.glob("outcomes/*")) + list(HIST.glob("*")):
             p.unlink()
         marker.unlink()
 
@@ -495,23 +613,33 @@ def main(argv=None):
         (STATE / "SAMPLE").write_text("1")
     else:
         reset_sample()
+    for old in ("tracker.json",):  # v0.1 的峰值战绩已废弃：峰值无法成交，会高估信号价值
+        (STATE / old).unlink(missing_ok=True)
+    (DATA / "record.json").unlink(missing_ok=True)
 
     t0 = time.time()
     cands = discover()
-    log(f"候选 {len(cands)} 个")
     by_chain = {}
     for (c, addr) in cands:
         by_chain.setdefault(c, []).append(addr)
-    tokens = []
+    scanned, excluded = [], {}
     for c, addrs in by_chain.items():
         pairs = fetch_pairs(c, addrs)
         for addr in addrs:
             p = pairs.get(addr)
-            if p:
-                t = score(build(c, addr, p, cands[(c, addr)]))
-                t["narr"] = narratives_of(t)
-                tokens.append(t)
+            if not p:
+                continue
+            t = build(c, addr, p, cands[(c, addr)])
+            scanned.append(t)
+            why = universe_reason(t)
+            if why:
+                excluded[why] = excluded.get(why, 0) + 1
+                continue
+            score(t)
+            t["narr"] = narratives_of(t)
+    tokens = [t for t in scanned if "score" in t]
     tokens.sort(key=lambda t: (t["score"], t["vol_h1"]), reverse=True)
+    log(f"候选 {len(cands)}，取到数据 {len(scanned)}，进入候选池 {len(tokens)}，排除 {excluded}")
     if not tokens:
         log("本轮没有拿到任何数据，保留上一轮结果")
         return 0
@@ -520,44 +648,47 @@ def main(argv=None):
     narr = narrative_heat(tokens, prev)
     save(STATE / "narr_prev.json", {n["name"]: n["heat"] for n in narr})
 
-    tracker = update_tracker(load(STATE / "tracker.json", {}), tokens)
-    save(STATE / "tracker.json", tracker)
-    rec = record_view(tracker)
-    save(DATA / "record.json", rec)
+    # 有效性检验：先结算到期的，再登记本轮的
+    cohort = load(STATE / "cohort.json", {})
+    prices = {t["id"]: t["price"] for t in scanned}
+    append_outcomes(cohort_resolve(cohort, prices))
+    cohort_add(cohort, tokens)
+    save(STATE / "cohort.json", cohort)
+    ev = eval_view(load_outcomes() + list(cohort.values()))
+    save(DATA / "eval.json", ev)
 
     shown = [t for t in tokens if t["score"] >= SHOW_MIN][:80]
     srcs = {}
-    for t in tokens:
+    for t in scanned:
         for s in t["sources"]:
             srcs[s] = srcs.get(s, 0) + 1
     save(DATA / "signals.json", {
-        "meta": {"updated": iso(NOW), "scanned": len(tokens), "shown": len(shown), "sources": srcs,
-                 "chains": CHAINS, "sample": bool(a.sample), "version": VERSION,
+        "meta": {"updated": iso(NOW), "scanned": len(scanned), "eligible": len(tokens), "shown": len(shown),
+                 "selected": sum(t["score"] >= SEL_MIN for t in tokens), "excluded": excluded,
+                 "sources": srcs, "chains": CHAINS, "sample": bool(a.sample), "version": VERSION,
                  "elapsed_s": round(time.time() - t0, 1)},
         "signals": shown, "narratives": narr})
 
-    # 按天归档：长期积累的数据集
     day = NOW.strftime("%Y-%m-%d")
     with open(HIST / f"{day}.jsonl", "a", encoding="utf-8") as f:
         for t in shown:
             f.write(json.dumps({"ts": iso(NOW), **{k: t[k] for k in (
                 "id", "symbol", "score", "price", "mcap", "liq", "vol_h1", "chg_h1", "buy_ratio", "narr",
                 "sources")}}, ensure_ascii=False) + "\n")
-    days = sorted(p.stem for p in HIST.glob("*.jsonl"))
-    save(HIST / "index.json", {"days": days})
+    save(HIST / "index.json", {"days": sorted(p.stem for p in HIST.glob("*.jsonl"))})
 
-    # 简报：每 BRIEF_EVERY_H 小时更新一次（控制模型调用成本）
     st = load(STATE / "brief_state.json", {})
     slot = f"{day}-{NOW.hour // BRIEF_EVERY_H}"
     if st.get("slot") != slot or not (DATA / "brief.json").exists():
-        text = llm_brief(tokens, narr, rec)
+        text = llm_brief(tokens, narr, ev)
         src = "claude" if text else "template"
-        text = text or template_brief(tokens, narr, rec)
+        text = text or template_brief(tokens, narr, ev)
         save(DATA / "brief.json", {"updated": iso(NOW), "source": src, "text": text})
         save(STATE / "brief_state.json", {"slot": slot})
 
-    save(STATE / "pushed.json", tg_push(tokens, load(STATE / "pushed.json", {})))
-    log(f"完成：扫描 {len(tokens)}，展示 {len(shown)}，追踪 {len(tracker)}，用时 {time.time() - t0:.1f}s")
+    save(STATE / "pushed.json", tg_push(tokens, load(STATE / "pushed.json", {}), ev))
+    log(f"完成：展示 {len(shown)}，入选 {sum(t['score'] >= SEL_MIN for t in tokens)}，"
+        f"待结算 {len(cohort)}，用时 {time.time() - t0:.1f}s")
     return 0
 
 

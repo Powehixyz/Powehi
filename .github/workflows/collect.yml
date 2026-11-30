@@ -1,6 +1,6 @@
 name: powehi-collect
 
-# 每 15 分钟采集一次（GitHub 的定时任务高峰期可能延迟几分钟）
+# 每 15 分钟采集一次（GitHub 定时任务高峰期可能延迟几分钟）
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -18,18 +18,28 @@ concurrency:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
+      # 运行状态放在 Actions 缓存里，不必每 15 分钟提交一次，仓库不会越跑越大
+      - name: 恢复上一轮状态
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            state
+            site/data
+          key: powehi-state-${{ github.run_id }}
+          restore-keys: powehi-state-
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
-      - name: 采集、打分、追踪战绩
+      - name: 采集、打分、检验
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           POWEHI_MODEL: ${{ vars.POWEHI_MODEL }}
@@ -38,14 +48,28 @@ jobs:
           POWEHI_PUSH_MIN: ${{ vars.POWEHI_PUSH_MIN }}
         run: python collector/powehi.py
 
-      - name: 提交数据（让历史持续累积）
+      - name: 保存本轮状态
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            state
+            site/data
+          key: powehi-state-${{ github.run_id }}-${{ github.run_attempt }}
+
+      # 每天提交一次数据快照到仓库（手动运行时也提交），作为长期备份和公开记录
+      - name: 每日提交数据快照
         run: |
-          git config user.name "powehi-bot"
-          git config user.email "bot@powehi.xyz"
-          git add site/data state
-          git diff --cached --quiet || git commit -m "data: $(date -u +%Y-%m-%dT%H:%MZ)"
-          git pull --rebase --autostash || true
-          git push
+          TODAY=$(date -u +%F)
+          LAST=$(cat state/commit_day 2>/dev/null || echo none)
+          if [ "$LAST" != "$TODAY" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "$TODAY" > state/commit_day
+            git config user.name "powehi-bot"
+            git config user.email "bot@powehi.xyz"
+            git add site/data state
+            git diff --cached --quiet || git commit -m "data: $TODAY snapshot"
+            git pull --rebase --autostash || true
+            git push || echo "push 失败，下一轮再试"
+          fi
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
